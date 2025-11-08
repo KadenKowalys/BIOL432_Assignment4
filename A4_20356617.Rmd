@@ -1,0 +1,213 @@
+---
+title: "Assignment4"
+output: html_document
+date: "2025-09-23"
+---
+
+https://github.com/KadenKowalys/BIOL432_Assignment4.git
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+Part 1 - Explore the Data
+# 1.R friendly data
+```{r}
+library(dplyr)
+library(readr)
+library(ggplot2)
+library(e1071)
+library(tree)
+library(rpart)
+library(gbm)
+library(randomForest)
+```
+```{r}
+cancer<- read.csv("Cohen_CANCERSEEK_liquid_biopsy_2018_modified.csv")
+cancer<- cancer %>%
+  mutate(
+    Tumor_type = factor(Tumor_type),
+    Patient_ID = as.character(Patient_ID),
+    Sample_ID = as.character(Sample_ID)
+  )
+head(cancer)
+```
+# 2. Inspecting data using usual functions
+```{r}
+str(cancer)
+dim(cancer)
+summary(cancer)
+```
+
+```{r}
+colSums(is.na(cancer))
+```
+
+# 3. Quality control measures
+
+```{r}
+num_cols<- names(cancer)[sapply(cancer, is.numeric)]
+for (nm in num_cols) {
+  mean<- mean(cancer[[nm]], na.rm = TRUE)
+  cancer[[nm]][is.na(cancer[[nm]])]<- mean
+}
+colSums(is.na(cancer))
+```
+
+# 4. Dimensions of your final data.frame 
+```{r}
+dim(cancer)
+```
+
+```{r}
+table(cancer$Tumor_type)
+```
+
+```{r}
+n_normal <- sum(cancer$Tumor_type == "Normal")
+n_total  <- nrow(cancer)
+n_tumor  <- n_total - n_normal
+```
+
+```{r}
+n_normal
+```
+```{r}
+n_tumor
+```
+therefore, there are 800 normal samples and 1004 tumor samples
+
+# 5. Split dataset into a training and test it
+
+```{r}
+train_idx <- seq(1, nrow(cancer), by = 2)
+test_idx  <- seq(2, nrow(cancer), by = 2)
+
+Train <- cancer[train_idx, ]
+Test  <- cancer[test_idx, ]
+```
+
+```{r}
+nrow(Train)
+```
+```{r}
+nrow(Test)
+```
+
+Part 2 - Decision Tree
+
+# 1. Provide tree diagram with text
+```{r}
+train_df <- Train %>%
+  select(-Patient_ID, -Sample_ID)
+test_df<- Test %>%
+  select(-Patient_ID, -Sample_ID)
+```
+```{r}
+train_df$Tumor_type <- as.factor(train_df$Tumor_type)
+test_df$Tumor_type<- as.factor(test_df$Tumor_type)
+```
+
+```{r}
+TumorTree <- tree(
+  Tumor_type ~ ., data = train_df,
+  control = tree.control(nobs = nrow(train_df),
+                         mincut = 5,
+                         minsize = 10,
+                         mindev = 0.001)
+)
+```
+
+```{r}
+used_vars <- unique(TumorTree$frame$var)
+used_vars <- used_vars[used_vars != "<leaf>"]
+used_vars
+
+```
+
+
+```{r}
+plot(TumorTree)
+text(TumorTree, cex = 0.6, pretty = 0)
+
+TumorTree <- tree(
+  Tumor_type ~ ., data = train_df,
+  control = tree.control(nobs = nrow(train_df),
+                         mincut = 2, minsize = 5, mindev = 1e-4)
+)
+plot(TumorTree); text(TumorTree, cex = 0.6, pretty = 0)
+```
+
+# 2. Protein feature most ifnluential for classifying samples
+
+```{r}
+summary(TumorTree)
+
+```
+```{r}
+root_feature<- TumorTree$frame$var[1]
+root_feature
+
+```
+
+# 3. confusion matrix between predicted and observed cancer types
+```{r}
+Pred<- predict(TumorTree, newdata = test_df, type = "class")
+CatDat <- data.frame(Obs = test_df$Tumor_type, Pred = Pred)
+conf <- table(CatDat)
+conf
+```
+
+# 4. Misclassification error rate
+```{r}
+error_rate <- mean(CatDat$Obs != CatDat$Pred)
+error_rate
+```
+
+# 5. what cancer types did the tree predict accurately
+```{r}
+prop.table(conf, 1) 
+```
+the decision tree accurately predicted normal, colorectum, breast, and pancreas samples, with normal being the easiest to classify (around 86% correct). However, it struggled with rarer cancer types such as Esophagus, Liver, Stomach, Ovary, and Lung, which were frequently misclassified into larger categories like Colorectum or normal. This reflects both the biological overlap in biomarkers and the class imbalance in the dataset. 
+
+Part 3 - Random Forest
+
+# 1. 
+
+```{r}
+set.seed(123)
+train_df<- Train %>% select(-Patient_ID, -Sample_ID)
+test_df<- Test %>% select(-Patient_ID, -Sample_ID)
+```
+
+```{r}
+train_df$Tumor_type <- as.factor(train_df$Tumor_type)
+test_df$Tumor_type  <- as.factor(test_df$Tumor_type)
+```
+
+```{r}
+P<- ncol(train_df) - 1
+P
+```
+
+```{r}
+rf_mod<- randomForest(
+  Tumor_type ~ .,
+  data = train_df,
+  ntree = 1000,
+  mtry = floor(sqrt(P)),
+  importance = TRUE
+)
+rf_mod
+```
+
+```{r}
+rf_pred<- predict(rf_mod, newdata = test_df, type = "class")
+conf_rf<- table(Obs = test_df$Tumor_type, Pred = rf_pred)
+conf_rf
+```
+```{r}
+err_rf<- mean(test_df$Tumor_type != rf_pred)
+err_rf
+```
+
